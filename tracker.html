@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tracker">
+<meta name="theme-color" content="#0d0d0f">
+<title>Tracker</title>
+<style>
+  :root {
+    --bg: #0d0d0f;
+    --panel: #17171a;
+    --dot-empty: #2a2a2e;
+    --red: #e0554a;
+    --green: #4fa876;
+    --text-dim: #5a5a60;
+    --text: #d9d9dc;
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
+  html, body {
+    margin: 0; padding: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, "SF Pro Text", system-ui, sans-serif;
+    height: 100%;
+    overscroll-behavior-y: contain;
+  }
+  #app {
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: env(safe-area-inset-top) 18px env(safe-area-inset-bottom) 18px;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ---------- Year view ---------- */
+  #yearView { flex: 1; display: flex; flex-direction: column; padding-top: 28px; }
+  .yearNav {
+    display: flex; align-items: center; justify-content: center; gap: 22px;
+    margin-bottom: 22px;
+  }
+  .yearNav .yearLabel { font-size: 15px; letter-spacing: 0.04em; color: var(--text-dim); min-width: 44px; text-align: center; }
+  .navBtn {
+    width: 30px; height: 30px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center;
+    color: var(--text-dim); font-size: 16px; background: none; border: none;
+  }
+  .navBtn:active { background: var(--panel); }
+
+  #monthsGrid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+    flex: 1;
+  }
+  .monthBlock {
+    background: var(--panel);
+    border-radius: 16px;
+    padding: 10px 8px 8px;
+    display: flex; flex-direction: column; align-items: center;
+  }
+  .monthNum { font-size: 11px; color: var(--text-dim); margin-bottom: 6px; letter-spacing: 0.03em; }
+  .miniGrid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    gap: 3px;
+    width: 100%;
+  }
+  .miniDot {
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--dot-empty);
+  }
+  .miniDot.red { background: var(--red); }
+  .miniDot.green { background: var(--green); }
+  .miniDot.future { background: transparent; }
+
+  /* ---------- Month view ---------- */
+  #monthView { flex: 1; display: none; flex-direction: column; padding-top: 28px; }
+  .monthHeader {
+    display: flex; align-items: center; justify-content: center; gap: 22px;
+    margin-bottom: 26px;
+  }
+  .monthHeader .monthLabel { font-size: 16px; color: var(--text); min-width: 60px; text-align: center; letter-spacing: 0.03em; }
+
+  #dayGrid {
+    display: grid;
+    grid-template-columns: repeat(7, 1fr);
+    row-gap: 14px;
+    column-gap: 6px;
+  }
+  .dayCell {
+    display: flex; align-items: center; justify-content: center;
+    aspect-ratio: 1;
+    position: relative;
+  }
+  .dayCircle {
+    width: 78%;
+    height: 78%;
+    border-radius: 50%;
+    background: var(--dot-empty);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 13px;
+    color: var(--text-dim);
+    transition: transform 0.08s ease;
+  }
+  .dayCircle.red { background: var(--red); color: #fff; }
+  .dayCircle.green { background: var(--green); color: #fff; }
+  .dayCircle.today { box-shadow: 0 0 0 2px var(--text-dim); }
+  .dayCircle:active { transform: scale(0.88); }
+  .dayCell.empty { visibility: hidden; }
+
+  #backBtn {
+    align-self: center;
+    margin-top: auto;
+    padding: 14px 0 6px;
+    color: var(--text-dim);
+    font-size: 13px;
+    background: none; border: none;
+    letter-spacing: 0.04em;
+  }
+</style>
+</head>
+<body>
+<div id="app">
+
+  <div id="yearView">
+    <div class="yearNav">
+      <button class="navBtn" id="yearPrev">‹</button>
+      <div class="yearLabel" id="yearLabel"></div>
+      <button class="navBtn" id="yearNext">›</button>
+    </div>
+    <div id="monthsGrid"></div>
+  </div>
+
+  <div id="monthView">
+    <div class="monthHeader">
+      <button class="navBtn" id="monthPrev">‹</button>
+      <div class="monthLabel" id="monthLabel"></div>
+      <button class="navBtn" id="monthNext">›</button>
+    </div>
+    <div id="dayGrid"></div>
+    <button id="backBtn">Zurück</button>
+  </div>
+
+</div>
+
+<script>
+(function () {
+  const STORAGE_KEY = 'tracker-data-v1';
+  let data = {}; // { "YYYY-MM-DD": "red" | "green" }
+
+  function load() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      data = raw ? JSON.parse(raw) : {};
+    } catch (e) { data = {}; }
+  }
+  function save() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(data)); } catch (e) {}
+  }
+  function keyFor(y, m, d) {
+    return y + '-' + String(m + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+  }
+
+  const today = new Date();
+  today.setHours(0,0,0,0);
+
+  let viewYear = today.getFullYear();
+  let monthViewYear = today.getFullYear();
+  let monthViewMonth = today.getMonth();
+
+  const yearView = document.getElementById('yearView');
+  const monthView = document.getElementById('monthView');
+  const yearLabel = document.getElementById('yearLabel');
+  const monthsGrid = document.getElementById('monthsGrid');
+  const monthLabel = document.getElementById('monthLabel');
+  const dayGrid = document.getElementById('dayGrid');
+
+  function daysInMonth(y, m) { return new Date(y, m + 1, 0).getDate(); }
+  function mondayIndex(jsDay) { return (jsDay + 6) % 7; } // Monday=0
+
+  function renderYear() {
+    yearLabel.textContent = viewYear;
+    monthsGrid.innerHTML = '';
+    for (let m = 0; m < 12; m++) {
+      const block = document.createElement('div');
+      block.className = 'monthBlock';
+      block.addEventListener('click', () => openMonth(viewYear, m));
+
+      const label = document.createElement('div');
+      label.className = 'monthNum';
+      label.textContent = m + 1;
+      block.appendChild(label);
+
+      const grid = document.createElement('div');
+      grid.className = 'miniGrid';
+
+      const dim = daysInMonth(viewYear, m);
+      const firstDow = mondayIndex(new Date(viewYear, m, 1).getDay());
+      for (let i = 0; i < firstDow; i++) {
+        const filler = document.createElement('div');
+        filler.className = 'miniDot future';
+        grid.appendChild(filler);
+      }
+      for (let d = 1; d <= dim; d++) {
+        const dot = document.createElement('div');
+        const cellDate = new Date(viewYear, m, d);
+        cellDate.setHours(0,0,0,0);
+        const k = keyFor(viewYear, m, d);
+        if (cellDate > today) {
+          dot.className = 'miniDot future';
+        } else {
+          const status = data[k];
+          dot.className = 'miniDot' + (status ? ' ' + status : '');
+        }
+        grid.appendChild(dot);
+      }
+      block.appendChild(grid);
+      monthsGrid.appendChild(block);
+    }
+  }
+
+  function openMonth(y, m) {
+    monthViewYear = y;
+    monthViewMonth = m;
+    renderMonth();
+    yearView.style.display = 'none';
+    monthView.style.display = 'flex';
+  }
+
+  function closeMonth() {
+    monthView.style.display = 'none';
+    yearView.style.display = 'flex';
+    renderYear();
+  }
+
+  const MONTH_NAMES_SHORT = ['1','2','3','4','5','6','7','8','9','10','11','12'];
+
+  function renderMonth() {
+    monthLabel.textContent = MONTH_NAMES_SHORT[monthViewMonth] + ' / ' + monthViewYear;
+    dayGrid.innerHTML = '';
+
+    const dim = daysInMonth(monthViewYear, monthViewMonth);
+    const firstDow = mondayIndex(new Date(monthViewYear, monthViewMonth, 1).getDay());
+
+    for (let i = 0; i < firstDow; i++) {
+      const cell = document.createElement('div');
+      cell.className = 'dayCell empty';
+      dayGrid.appendChild(cell);
+    }
+
+    for (let d = 1; d <= dim; d++) {
+      const cell = document.createElement('div');
+      cell.className = 'dayCell';
+
+      const circle = document.createElement('div');
+      circle.className = 'dayCircle';
+      circle.textContent = d;
+
+      const cellDate = new Date(monthViewYear, monthViewMonth, d);
+      cellDate.setHours(0,0,0,0);
+      const isFuture = cellDate > today;
+      const isToday = cellDate.getTime() === today.getTime();
+      if (isToday) circle.classList.add('today');
+
+      const k = keyFor(monthViewYear, monthViewMonth, d);
+      const status = data[k];
+      if (status) circle.classList.add(status);
+
+      if (!isFuture) {
+        circle.addEventListener('click', () => {
+          const current = data[k];
+          let next;
+          if (!current) next = 'green';
+          else if (current === 'green') next = 'red';
+          else next = null;
+
+          if (next) data[k] = next; else delete data[k];
+          save();
+
+          circle.classList.remove('green', 'red');
+          if (next) circle.classList.add(next);
+        });
+      } else {
+        circle.style.opacity = '0.25';
+      }
+
+      cell.appendChild(circle);
+      dayGrid.appendChild(cell);
+    }
+  }
+
+  document.getElementById('yearPrev').addEventListener('click', () => { viewYear--; renderYear(); });
+  document.getElementById('yearNext').addEventListener('click', () => {
+    if (viewYear < today.getFullYear()) { viewYear++; renderYear(); }
+  });
+  document.getElementById('monthPrev').addEventListener('click', () => {
+    monthViewMonth--;
+    if (monthViewMonth < 0) { monthViewMonth = 11; monthViewYear--; }
+    renderMonth();
+  });
+  document.getElementById('monthNext').addEventListener('click', () => {
+    const isCurrentOrFuture = monthViewYear > today.getFullYear() ||
+      (monthViewYear === today.getFullYear() && monthViewMonth >= today.getMonth());
+    if (!isCurrentOrFuture) {
+      monthViewMonth++;
+      if (monthViewMonth > 11) { monthViewMonth = 0; monthViewYear++; }
+      renderMonth();
+    }
+  });
+  document.getElementById('backBtn').addEventListener('click', closeMonth);
+
+  load();
+  renderYear();
+})();
+</script>
+</body>
+</html>
